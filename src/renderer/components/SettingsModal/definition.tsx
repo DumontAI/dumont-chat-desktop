@@ -16,6 +16,7 @@ import NumberSetting from './components/NumberSetting';
 import RadioSetting from './components/RadioSetting';
 import SelectSetting from './components/SelectSetting';
 import ServerSetting from './components/ServerSetting';
+import SessionAttributesSetting from './components/SessionAttributesSetting';
 import SpellCheckerSetting from './components/SpellCheckerSetting';
 import UpdatesSetting from './components/UpdatesSetting';
 
@@ -507,6 +508,24 @@ const definition: (intl: IntlShape) => Promise<SettingsDefinition> = async (intl
                             <FormattedMessage
                                 id='renderer.components.settingsPage.enableSentry.description'
                                 defaultMessage='If enabled, error reports and crash information will be sent to help identify and fix issues in the application. Setting takes effect after restarting the app.'
+                            />
+                        ),
+                    },
+                },
+                {
+                    id: 'enableSessionAttributes',
+                    component: SessionAttributesSetting,
+                    props: {
+                        label: (
+                            <FormattedMessage
+                                id='renderer.components.settingsPage.enableSessionAttributes'
+                                defaultMessage='Enable session attributes'
+                            />
+                        ),
+                        subLabel: (
+                            <FormattedMessage
+                                id='renderer.components.settingsPage.enableSessionAttributes.description'
+                                defaultMessage='Sends device and network information to your configured servers for use in permission policies. Some resources may be inaccessible if this setting is disabled.'
                             />
                         ),
                     },

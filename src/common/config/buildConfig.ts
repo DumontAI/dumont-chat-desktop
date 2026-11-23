@@ -21,11 +21,13 @@ import {DEFAULT_ACADEMY_LINK, DEFAULT_HELP_LINK, DEFAULT_UPGRADE_LINK} from '../
  *                                          when "enableServerManagement is set to false
  * @prop {[]} managedResources - Defines which paths are managed
  * @prop {[]} allowedProtocols - Defines which protocols should be automatically allowed
+ * @prop {[]} trustedEmbeddedMediaOrigins - Explicit origin pairs that may share media permissions for embedded content
  */
 const buildConfig: BuildConfig = {
     defaultServers: [
         {
             name: 'Dumont Chat',
+
             // Official host since 2026-08-19. chat.getdumont.ai still 301s here
             // for builds older than 6.2.2-dumont.3, but new installs come straight.
             url: 'https://app.dumont.chat',
@@ -36,11 +38,13 @@ const buildConfig: BuildConfig = {
     upgradeLink: DEFAULT_UPGRADE_LINK,
     enableServerManagement: true,
     enableUpdateNotifications: true,
+
     // Version feed: a plain text file, <url>/latest.txt, holding the newest
     // version string. Served from the dumont.au static site. Upstream pointed
     // this at releases.mattermost.com, so accepting an update installed stock
     // Mattermost and silently reverted every bit of branding.
     updateNotificationURL: 'https://dumont.au/desktop',
+
     // We ship a direct DMG, not a Mac App Store build. Upstream sent macOS users
     // to Mattermost Desktop's App Store listing.
     macAppStoreUpdateURL: 'https://github.com/DumontAI/dumont-chat-desktop/releases',
@@ -48,6 +52,7 @@ const buildConfig: BuildConfig = {
     linuxUpdateURL: 'https://github.com/DumontAI/dumont-chat-desktop/releases',
     linuxGitHubReleaseURL: 'https://github.com/DumontAI/dumont-chat-desktop/releases/tag/v',
     managedResources: ['trusted'],
+
     // Dumont Auth (ZITADEL). Clicking the SSO button navigates to the server's
     // /oauth/gitlab/login, which 302s here; without this the will-navigate
     // guard blocks it and the button appears to do nothing at all.
@@ -58,6 +63,7 @@ const buildConfig: BuildConfig = {
         'mailto',
         'tel',
     ],
+    trustedEmbeddedMediaOrigins: [],
 };
 
 export default buildConfig;

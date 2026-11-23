@@ -1,38 +1,139 @@
 // Copyright (c) 2016-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {execSync} from 'child_process';
+import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const E2E_PROCESS_REGISTRY = path.join(os.tmpdir(), 'mattermost-desktop-e2e-main-pids.txt');
+import {type FullConfig} from '@playwright/test';
+
+import {ensureElectronBinary} from './helpers/config';
+import {clearAllRegistryFiles} from './helpers/electronApp';
+import {apiLogin, apiRequest} from './helpers/server_api/client';
+import {ensureCallsPlugin} from './helpers/server_api/plugin';
+import {archiveLeftoverCallsE2EChannels} from './helpers/server_api/user';
+
+const MACOS_DEFAULTS_SNAPSHOT = path.join(os.tmpdir(), 'mattermost-desktop-e2e-macos-defaults-snapshot.json');
 
 /**
- * Disable macOS window-restoration (Resume) for the Electron binary used in tests.
+ * Install/enable the Calls plugin and configure it for E2E — once per OS server,
+ * on shard 1 (or when Playwright is not sharding). All `specs/calls/*` files run
+ * on shard 1; later shards only sweep leftovers and patch SiteURL, since a restart
+ * there would tear the plugin down under shard 1's calls.
  *
- * When Electron is killed by a signal (SIGTERM from fixture teardown or SIGKILL from
- * Playwright's worker timeout), macOS marks the process as having "quit unexpectedly"
- * and shows a "Do you want to reopen its windows?" dialog on the next launch.
- * That dialog blocks the app UI, so __e2eAppReady is never set, waitForAppReady times
- * out, and fixture teardown hangs — causing more kills, more dialogs, and so on.
+ * This MUST NOT move back into a spec's `beforeAll`. `ensureCallsPlugin` disables and
+ * re-enables the plugin server-wide to reset its rate limiter, and the Calls specs run
+ * across multiple workers (2 in CI on macOS, 3 on Windows). A `beforeAll` in one file would
+ * tear the plugin down underneath a call another worker had already started — the
+ * widget opens, then never finishes connecting. globalSetup runs once per shard with no
+ * workers alive, so the restart is safe on shard 1 only.
  *
- * NSQuitAlwaysKeepsWindows = false  — don't offer to restore windows after unexpected quit
- * ApplePersistenceIgnoreState = YES — skip saved-state restoration on every launch
+ * Throws on failure rather than skipping: a server that cannot run Calls should fail
+ * loudly instead of silently yielding a green run with the Calls specs erroring later.
  */
-export default async function globalSetup() {
+async function setUpCallsPlugin(restartPlugin: boolean): Promise<void> {
+    const serverUrl = process.env.MM_TEST_SERVER_URL;
+    const username = process.env.MM_TEST_USER_NAME;
+    const password = process.env.MM_TEST_PASSWORD;
+
+    // Same guard the Calls specs use to skip themselves — nothing to set up.
+    if (!serverUrl || !username || !password) {
+        return;
+    }
+
+    // The policy run (`npm run run:policy`) executes only specs/policy and never
+    // touches Calls; don't mutate that server's plugin state.
+    if (process.env.RUN_POLICY_E2E === 'true') {
+        return;
+    }
+
+    const token = await apiLogin(serverUrl, username, password);
+
+    // Every shard: leftovers sit on the shared OS server and break specs outside shard 1.
     try {
-        fs.rmSync(E2E_PROCESS_REGISTRY, {force: true});
+        const archived = await archiveLeftoverCallsE2EChannels(serverUrl, token);
+        if (archived > 0) {
+            // eslint-disable-next-line no-console -- globalSetup has no logger; CI should see the sweep ran
+            console.log(`Archived ${archived} leftover Calls E2E channel(s) from prior runs`);
+        }
+    } catch {
+        // Best-effort: leftover sweep must not block Calls plugin setup.
+    }
+    if (restartPlugin) {
+        await ensureCallsPlugin(serverUrl, token);
+    }
+
+    // SiteURL is required by the Calls plugin /logs/upload endpoint to construct DM
+    // links in ephemeral posts. Setting it here means the config_changed WebSocket
+    // event and any resulting webapp reload land long before the first spec runs.
+    await apiRequest(serverUrl, token, '/api/v4/config/patch', {
+        method: 'PUT',
+        body: JSON.stringify({ServiceSettings: {SiteURL: serverUrl}}),
+    });
+}
+
+function readMacOsDefault(domain: string, key: string): string | null {
+    try {
+        return execFileSync('defaults', ['read', domain, key], {encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']}).trim();
+    } catch {
+        return null;
+    }
+}
+
+export default async function globalSetup(config: FullConfig) {
+    ensureElectronBinary();
+
+    // Clear stale per-worker PID shards (and any legacy shared file) from a
+    // prior crashed run. We only delete files here, never signal pids, because
+    // pids may have been reused by unrelated processes since that run.
+    try {
+        clearAllRegistryFiles();
     } catch {
         // ignore stale registry cleanup failures
     }
 
     if (process.platform === 'darwin') {
+        const bundleIDs = ['com.github.Electron'];
+
+        for (const bundleID of bundleIDs) {
+            try {
+                execFileSync('defaults', ['write', bundleID, 'NSQuitAlwaysKeepsWindows', '-bool', 'false'], {stdio: 'pipe'});
+            } catch {
+                // non-fatal
+            }
+            try {
+                execFileSync('defaults', ['write', bundleID, 'ApplePersistenceIgnoreState', '-bool', 'YES'], {stdio: 'pipe'});
+            } catch {
+                // non-fatal
+            }
+        }
+
         try {
-            execSync('defaults write com.github.Electron NSQuitAlwaysKeepsWindows -bool false', {stdio: 'ignore'});
-            execSync('defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES', {stdio: 'ignore'});
+            const snapshot = {
+                LSQuarantine: readMacOsDefault('com.apple.LaunchServices', 'LSQuarantine'),
+                DialogType: readMacOsDefault('com.apple.CrashReporter', 'DialogType'),
+            };
+            fs.writeFileSync(MACOS_DEFAULTS_SNAPSHOT, JSON.stringify(snapshot), 'utf8');
         } catch {
-            // Non-fatal — tests still run, just potentially with the Resume dialog
+            // non-fatal
+        }
+
+        try {
+            execFileSync('defaults', ['write', 'com.apple.LaunchServices', 'LSQuarantine', '-bool', 'false'], {stdio: 'pipe'});
+        } catch {
+            // non-fatal
+        }
+
+        try {
+            execFileSync('defaults', ['write', 'com.apple.CrashReporter', 'DialogType', 'none'], {stdio: 'pipe'});
+        } catch {
+            // non-fatal
         }
     }
+
+    // Last, so a server-side failure cannot leave the local/OS setup above half-done.
+    // shard.current is 1-based; unsharded runs have shard === null.
+    const restartCallsPlugin = !config.shard || config.shard.current === 1;
+    await setUpCallsPlugin(restartCallsPlugin);
 }

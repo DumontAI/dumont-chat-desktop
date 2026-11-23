@@ -4,6 +4,7 @@
 import {app} from 'electron';
 
 import MainWindow from 'app/mainWindow/mainWindow';
+import MessageModal from 'app/mainWindow/modals/messageModal';
 import ModalManager from 'app/mainWindow/modals/modalManager';
 import ServerManager from 'common/servers/serverManager';
 import {getLocalPreload} from 'main/utils';
@@ -18,6 +19,8 @@ import {
 jest.mock('electron', () => ({
     app: {
         setSecureKeyboardEntryEnabled: jest.fn(),
+        once: jest.fn(),
+        removeListener: jest.fn(),
     },
 }));
 jest.mock('main/secureStorage', () => ({
@@ -50,8 +53,13 @@ jest.mock('app/mainWindow/modals/modalManager', () => ({
     addModal: jest.fn(),
     addPriorityModal: jest.fn(),
 }));
+jest.mock('app/mainWindow/modals/messageModal', () => ({
+    isCloseConfirmOpen: jest.fn(),
+}));
 jest.mock('app/mainWindow/mainWindow', () => ({
     get: jest.fn(),
+    once: jest.fn(),
+    on: jest.fn(),
 }));
 
 jest.mock('./app', () => ({}));
@@ -79,6 +87,7 @@ describe('main/app/intercom', () => {
             getLocalPreload.mockReturnValue('/some/preload.js');
             MainWindow.get.mockReturnValue({
                 isVisible: () => true,
+                once: jest.fn(),
             });
             ServerManager.hasServers.mockReturnValue(true);
 
@@ -100,6 +109,12 @@ describe('main/app/intercom', () => {
 
         it('should not open settings modal if no main window', () => {
             MainWindow.get.mockReturnValue(null);
+            handleShowSettingsModal();
+            expect(ModalManager.addPriorityModal).not.toHaveBeenCalled();
+        });
+
+        it('should not open settings modal while the close app modal is open', () => {
+            MessageModal.isCloseConfirmOpen.mockReturnValue(true);
             handleShowSettingsModal();
             expect(ModalManager.addPriorityModal).not.toHaveBeenCalled();
         });

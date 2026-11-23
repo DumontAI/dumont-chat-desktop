@@ -5,6 +5,7 @@ import type {IpcMainEvent, IpcMainInvokeEvent} from 'electron';
 import {app, BrowserWindow, Menu} from 'electron';
 
 import MainWindow from 'app/mainWindow/mainWindow';
+import MessageModal from 'app/mainWindow/modals/messageModal';
 import ModalManager from 'app/mainWindow/modals/modalManager';
 import ServerViewState from 'app/serverHub';
 import {APP_MENU_WILL_CLOSE} from 'common/communication';
@@ -13,7 +14,6 @@ import {Logger} from 'common/log';
 import ServerManager from 'common/servers/serverManager';
 import {ping} from 'common/utils/requests';
 import {parseURL} from 'common/utils/url';
-import {setTestField} from 'common/utils/util';
 import NotificationManager from 'main/notifications';
 import {getLocalPreload} from 'main/utils';
 
@@ -79,15 +79,12 @@ export function handleMainWindowIsShown() {
     */
 
     const mainWindow = MainWindow.get();
-
     log.debug('handleMainWindowIsShown', {showWelcomeScreen, showNewServerModal, mainWindow: Boolean(mainWindow)});
     if (mainWindow?.isVisible()) {
         handleShowOnboardingScreens(showWelcomeScreen(), showNewServerModal(), true);
-        setTestField('__e2eAppReady', true);
     } else {
         mainWindow?.once('show', () => {
             handleShowOnboardingScreens(showWelcomeScreen(), showNewServerModal(), false);
-            setTestField('__e2eAppReady', true);
         });
     }
 }
@@ -187,7 +184,7 @@ export function handleToggleSecureInput(event: IpcMainEvent, secureInput: boolea
 
 export function handleShowSettingsModal() {
     const mainWindow = MainWindow.get();
-    if (!mainWindow) {
+    if (!mainWindow || MessageModal.isCloseConfirmOpen()) {
         return;
     }
 
